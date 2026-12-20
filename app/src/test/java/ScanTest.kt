@@ -9,6 +9,20 @@ import java.util.concurrent.CancellationException
 class ScanTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun treeReportAndTopTen() {
+        val child = tmp.newFolder("nested")
+        repeat(12) { child.resolve("$it.csv").writeBytes(ByteArray(it)) }
+        val scan = Scan(tmp.root)
+        scan.run()
+        val stream = ByteArrayOutputStream()
+        scan.exportTree(stream)
+        val lines = stream.toString("UTF-8").removePrefix("\uFEFF").lines()
+        Assert.assertEquals("File Name,Size,Allocated,Modified,Attributes,Files,Folders", lines.first())
+        Assert.assertTrue(lines[1].endsWith("\"12\",\"1\""))
+        Assert.assertTrue(lines[1].contains("\"66\",\"\""))
+        Assert.assertEquals((11L downTo 2L).toList(), scan.largest(false).map { it.bytes })
+    }
+
     @Test fun nestedFilesCountOnceAndZipHasMatchingTotals() {
         tmp.newFile("=sum(1,2).txt").writeText("abc")
         tmp.newFolder("sub").resolve("photo.jpg").writeBytes(ByteArray(7))

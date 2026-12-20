@@ -19,6 +19,8 @@ class MainActivity : Activity() {
     private var task: Future<*>? = null
     private var scan: Scan? = null
     private var zip = false
+    private var tree = false
+    private var generation = 0
     private var busy = false
 
     override fun onCreate(state: Bundle?) {
@@ -96,11 +98,13 @@ class MainActivity : Activity() {
     }
 
     private fun start(root: File) {
+        val session = ++generation
         busy = true
         page("Memindai…")
         panel.addView(ProgressBar(this))
         val progress = label(root.path)
         action("Batalkan") {
+            generation++
             task?.cancel(true)
             task = null
             busy = false
@@ -121,7 +125,7 @@ class MainActivity : Activity() {
                     }
                 }
                 runOnUiThread {
-                    if (task != null && !isDestroyed) {
+                    if (session == generation && !isDestroyed) {
                         busy = false
                         scan = result
                         results(result)
@@ -131,7 +135,7 @@ class MainActivity : Activity() {
                 // The cancel action already restored the volume picker.
             } catch (e: Exception) {
                 runOnUiThread {
-                    if (task != null && !isDestroyed) {
+                    if (session == generation && !isDestroyed) {
                         busy = false
                         home()
                         message("Pemindaian gagal • ${e.javaClass.simpleName}")
@@ -146,13 +150,13 @@ class MainActivity : Activity() {
         label("${s.files} file • ${s.entries.size-s.files} folder termasuk akar\n${s.errors.size} kendala akses atau entri dilewati\nHasil terbatas pada lokasi yang terlihat oleh Android.")
         label("Laporan memuat nama dan lokasi file. Tinjau sebelum berbagi.",14f)
         action("Simpan files.csv") { save(false) }
+        action("Simpan CSV bergaya WizTree") { save(false, true) }
         action("Simpan 6 laporan CSV dalam ZIP") { save(true) }
         action("Jelajahi folder") { explore(s,s.root,0) }
         action("Kembali ke volume") { home() }
         for (dir in listOf(true,false)) {
             label(if(dir) "Folder terbesar" else "File terbesar",20f)
-            s.entries.filter { it.directory == dir && it.file != s.root }.sortedByDescending { it.bytes }
-                .take(10).forEach { label("${size(it.bytes)}   ${it.file.path}",14f) }
+            s.largest(dir).forEach { label("${size(it.bytes)}   ${it.file.path}",14f) }
         }
     }
 
@@ -171,12 +175,17 @@ class MainActivity : Activity() {
 
     private fun mime() = if (zip) "application/zip" else "text/csv"
 
-    private fun save(bundle: Boolean) {
+    private fun save(bundle: Boolean, treeFormat: Boolean = false) {
         zip = bundle
+        tree = treeFormat
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime()
-            putExtra(Intent.EXTRA_TITLE,if(zip) "Andronage.zip" else "files.csv")
+            putExtra(Intent.EXTRA_TITLE, when {
+                zip -> "Andronage.zip"
+                tree -> "Andronage-Tree.csv"
+                else -> "files.csv"
+            })
         }
         try { startActivityForResult(intent,1) }
         catch (_: ActivityNotFoundException) { message("Pemilih dokumen tidak tersedia.") }
@@ -191,7 +200,9 @@ class MainActivity : Activity() {
         page("Menyimpan laporan…")
         worker.execute {
             val failure = try {
-                checkNotNull(contentResolver.openOutputStream(uri,"wt")).use { result.export(it,zip) }
+                checkNotNull(contentResolver.openOutputStream(uri,"wt")).use {
+                    if (tree) result.exportTree(it) else result.export(it,zip)
+                }
                 null
             } catch (e: Exception) { e.javaClass.simpleName }
             runOnUiThread {

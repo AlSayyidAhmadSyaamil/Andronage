@@ -8,6 +8,7 @@ import java.util.zip.*
 
 class Entry(val file: File, val directory: Boolean, var bytes: Long, val modified: Long) {
     var count = if (directory) 0 else 1
+    var descendants = 0
     var partial = false
     val extension get() = file.extension.lowercase()
     val category get() = when (extension) {
@@ -38,6 +39,7 @@ class Scan(val root: File) {
     private fun aggregate(child: Entry) {
         folders.lastOrNull()?.let {
             it.count += child.count
+            if (child.directory) it.descendants += child.descendants + 1
             it.bytes += child.bytes
             it.partial = it.partial || child.partial
         }
@@ -78,6 +80,30 @@ class Scan(val root: File) {
                 return FileVisitResult.CONTINUE
             }
         })
+    }
+
+    fun largest(directory: Boolean): List<Entry> {
+        val top = java.util.PriorityQueue<Entry>(compareBy { it.bytes })
+        for (entry in entries) {
+            if (entry.directory != directory || entry.file == root) continue
+            if (top.size == 10 && entry.bytes <= top.peek()!!.bytes) continue
+            top.add(entry)
+            if (top.size > 10) top.remove()
+        }
+        return top.sortedByDescending { it.bytes }
+    }
+
+    fun exportTree(out: OutputStream) {
+        val writer = out.bufferedWriter()
+        val date = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+            .withZone(java.time.ZoneId.systemDefault())
+        writer.write("\uFEFFFile Name,Size,Allocated,Modified,Attributes,Files,Folders\r\n")
+        for (entry in entries) {
+            val path = entry.file.invariantSeparatorsPath.trimEnd('/') + if (entry.directory) "/" else ""
+            writer.row(path, entry.bytes, null, date.format(Instant.ofEpochMilli(entry.modified)),
+                null, entry.count.takeIf { entry.directory }, entry.descendants.takeIf { entry.directory })
+        }
+        writer.flush()
     }
 
     fun export(out: OutputStream, zip: Boolean) {
