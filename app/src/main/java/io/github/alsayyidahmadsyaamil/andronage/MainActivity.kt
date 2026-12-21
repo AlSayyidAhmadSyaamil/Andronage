@@ -3,6 +3,11 @@ package io.github.alsayyidahmadsyaamil.andronage
 import android.app.*
 import android.content.*
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.view.Gravity
 import android.net.Uri
 import android.os.*
 import android.os.storage.StorageManager
@@ -27,6 +32,7 @@ class MainActivity : Activity() {
         super.onCreate(state)
         setContentView(R.layout.main)
         panel = findViewById(R.id.content)
+        showUpdateNotice()
         panel.rootView.findViewById<android.view.View>(android.R.id.content).setOnApplyWindowInsetsListener { v,i ->
             val b = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             v.setPadding(b.left,b.top,b.right,b.bottom)
@@ -44,31 +50,100 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    private val ink = Color.rgb(24, 42, 41)
+    private val muted = Color.rgb(82, 105, 101)
+    private val brand = Color.rgb(0, 91, 85)
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun surface(color: Int, radius: Int = 12, stroke: Int? = null) =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+            stroke?.let { setStroke(dp(1), it) }
+        }
+
     private fun label(value: String, size: Float = 16f) = TextView(this).apply {
         text = value
         textSize = size
-        setTextColor(Color.rgb(20,55,63))
-        setPadding(0,20,0,20)
+        setTextColor(if (size >= 19f) ink else muted)
+        if (size >= 19f) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setPadding(0, dp(8), 0, dp(8))
+        setLineSpacing(dp(3).toFloat(), 1f)
         panel.addView(this)
     }
 
-    private fun action(value: String, click: () -> Unit) {
+    private fun action(value: String, primary: Boolean = false, click: () -> Unit) {
+        val fill = if (primary) brand else Color.WHITE
+        val border = if (primary) null else Color.rgb(210, 224, 219)
         panel.addView(Button(this).apply {
             isAllCaps = false
             text = value
-            setTextColor(Color.WHITE)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(0,101,98))
+            textSize = 15f
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            setTextColor(if (primary) Color.WHITE else brand)
+            stateListAnimator = null
+            background = RippleDrawable(
+                ColorStateList.valueOf(0x22005B55), surface(fill, 10, border), null
+            )
+            minHeight = dp(48)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
             setOnClickListener { click() }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(6)
+            }
         })
     }
 
     private fun page(title: String) {
         panel.removeAllViews()
-        (panel.parent as ScrollView).scrollTo(0,0)
-        label("ANDRONAGE   /   STORAGE",13f)
-        label(title,28f)
+        (panel.parent as ScrollView).scrollTo(0, 0)
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.andronage_mark)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, LinearLayout.LayoutParams(dp(34), dp(34)))
+            addView(TextView(this@MainActivity).apply {
+                text = "Andronage"
+                textSize = 18f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(brand)
+                setPadding(dp(10), 0, 0, 0)
+            })
+        }
+        panel.addView(header)
+        label(title, 30f).apply {
+            setPadding(0, dp(24), 0, dp(12))
+            setTextColor(ink)
+        }
     }
 
+    private fun showUpdateNotice() {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        val current = info.longVersionCode
+        val preferences = getSharedPreferences("app_version", MODE_PRIVATE)
+        // Package timestamps also identify upgrades from versions that lacked this preference.
+        val previous = preferences.getLong("seen_version", -1)
+        val updated = if (previous == -1L) info.lastUpdateTime > info.firstInstallTime
+            else current > previous
+        if (updated) {
+            AlertDialog.Builder(this)
+                .setTitle("Andronage telah diperbarui")
+                .setMessage("Versi ${info.versionName} kini terpasang.")
+                .setPositiveButton("Lanjutkan") { _, _ ->
+                    preferences.edit().putLong("seen_version", current).apply()
+                }
+                .setOnCancelListener {
+                    preferences.edit().putLong("seen_version", current).apply()
+                }
+                .show()
+        } else if (previous != current) {
+            preferences.edit().putLong("seen_version", current).apply()
+        }
+    }
     private fun size(n: Long) = Formatter.formatFileSize(this,n)
     private fun message(s: String) = Toast.makeText(this,s,Toast.LENGTH_LONG).show()
 
@@ -77,7 +152,7 @@ class MainActivity : Activity() {
         page("Penyimpanan")
         if (!Environment.isExternalStorageManager()) {
             label("Android memberi akses baca dan tulis ke penyimpanan bersama. Andronage hanya membaca metadata saat memindai. Data privat aplikasi lain tetap dibatasi.")
-            action("Atur akses semua file") {
+            action("Atur akses semua file", true) {
                 try {
                     startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:$packageName")))
                 } catch (_: ActivityNotFoundException) {
@@ -87,13 +162,20 @@ class MainActivity : Activity() {
             }
             return
         }
-        label("Pilih volume untuk memindai file yang dapat diakses. Hasil hanya disimpan selama sesi ini.")
+        label("Pilih penyimpanan yang ingin dipindai.")
         val volumes = getSystemService(StorageManager::class.java)!!.storageVolumes.mapNotNull { it.directory }
         if (volumes.isEmpty()) label("Tidak ada volume tersedia.")
         for (root in volumes) {
             label(root.path,19f)
-            label("Terpakai ${size(root.totalSpace-root.freeSpace)} dari ${size(root.totalSpace)} • Tersedia ${size(root.usableSpace)}")
-            action("Pindai volume") { start(root) }
+            val used = (root.totalSpace - root.freeSpace).coerceAtLeast(0)
+            label("${size(used)} terpakai dari ${size(root.totalSpace)}")
+            panel.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progress = if (root.totalSpace > 0) (100.0 * used / root.totalSpace).toInt().coerceIn(0, 100) else 0
+                progressTintList = ColorStateList.valueOf(brand)
+            })
+            label("${size(root.usableSpace)} tersedia",14f)
+            action("Pindai volume", true) { start(root) }
         }
     }
 
@@ -149,10 +231,11 @@ class MainActivity : Activity() {
         page("${size(s.bytes)} terpindai")
         label("${s.files} file • ${s.entries.size-s.files} folder termasuk akar\n${s.errors.size} kendala akses atau entri dilewati\nHasil terbatas pada lokasi yang terlihat oleh Android.")
         label("Laporan memuat nama dan lokasi file. Tinjau sebelum berbagi.",14f)
+        action("Jelajahi folder", true) { explore(s,s.root,0) }
+        label("Ekspor laporan", 20f)
         action("Simpan files.csv") { save(false) }
         action("Simpan CSV bergaya WizTree") { save(false, true) }
         action("Simpan 6 laporan CSV dalam ZIP") { save(true) }
-        action("Jelajahi folder") { explore(s,s.root,0) }
         action("Kembali ke volume") { home() }
         for (dir in listOf(true,false)) {
             label(if(dir) "Folder terbesar" else "File terbesar",20f)
